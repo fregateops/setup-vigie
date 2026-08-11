@@ -1,0 +1,74 @@
+name: Smoke test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: shellcheck + unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck scripts/setup-vigie.sh scripts/setup-vigie.test.sh
+      - name: unit tests
+        run: bash scripts/setup-vigie.test.sh
+
+  install:
+    name: install (${{ matrix.os }}, ${{ matrix.version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        version: [latest, v0.4.0]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          token: ${{ github.token }}
+
+      - name: Install vigie
+        id: setup
+        uses: ./
+        with:
+          version: ${{ matrix.version }}
+          helm-plugin: "true" # helm is set up above, so require the plugin
+
+      - name: vigie CLI is on PATH and runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          vigie version
+          vigie --help >/dev/null
+
+      - name: helm vigie plugin works
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${{ steps.setup.outputs.helm-plugin }}" == "true" ]] \
+            || { echo "::error::helm-plugin output is not 'true'"; exit 1; }
+          helm plugin list
+          helm vigie version
+
+      - name: Resolved version output is set and reported
+        shell: bash
+        run: |
+          set -euo pipefail
+          resolved="${{ steps.setup.outputs.version }}"
+          echo "Resolved version: ${resolved}"
+          [[ -n "${resolved}" ]] || { echo "::error::empty version output"; exit 1; }
+          if [[ "${{ matrix.version }}" != "latest" ]]; then
+            [[ "${resolved}" == "${{ matrix.version }}" ]] \
+              || { echo "::error::expected ${{ matrix.version }}, got ${resolved}"; exit 1; }
+          fi
+          vigie version | grep -F "${resolved#v}" \
+            || { echo "::error::'vigie version' does not report ${resolved}"; exit 1; }

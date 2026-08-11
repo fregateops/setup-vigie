@@ -1,0 +1,42 @@
+name: "Setup vigie"
+description: "Install the vigie Helm chart testing CLI (and optionally register it as a Helm plugin)."
+author: "fregateops"
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+inputs:
+  version:
+    description: "vigie version to install, e.g. 'v0.4.0' or '0.4.0'. Use 'latest' for the newest release."
+    required: false
+    default: "latest"
+  helm-plugin:
+    description: "Register vigie as a Helm plugin so `helm vigie ...` works. 'auto' installs when helm is present, 'true' requires helm, 'false' skips."
+    required: false
+    default: "auto"
+  github-token:
+    description: "Token used to query the GitHub API (raises the rate limit for 'latest' resolution)."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: "The resolved vigie version that was installed (with leading 'v')."
+    value: ${{ steps.install.outputs.version }}
+  path:
+    description: "Absolute path to the directory containing the vigie binary."
+    value: ${{ steps.install.outputs.path }}
+  helm-plugin:
+    description: "'true' if vigie was registered as a Helm plugin, otherwise 'false'."
+    value: ${{ steps.install.outputs.helm-plugin }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: install
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_HELM_PLUGIN: ${{ inputs.helm-plugin }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/setup-vigie.sh"
