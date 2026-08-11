@@ -1,0 +1,26 @@
+name: Release
+
+on:
+  release:
+    types: [published] # fires when you publish a vX.Y.Z release
+
+permissions:
+  contents: write
+
+jobs:
+  retag-major:
+    name: Move floating major tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Move floating major tag
+        env:
+          TAG: ${{ github.event.release.tag_name }} # e.g. v1.2.3
+        run: |
+          set -euo pipefail
+          MAJOR="${TAG%%.*}" # v1
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -fa "$MAJOR" -m "$MAJOR -> $TAG" "${{ github.sha }}"
+          git push origin "$MAJOR" --force
