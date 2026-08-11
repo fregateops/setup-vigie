@@ -8,6 +8,11 @@
 #   GH_TOKEN           token for the GitHub API when resolving 'latest'
 # Runner-provided: RUNNER_OS, RUNNER_ARCH, RUNNER_TEMP, GITHUB_PATH, GITHUB_OUTPUT
 set -euo pipefail
+# errexit/pipefail don't reach into $(...) subshells by default, so a failure
+# inside a function called in a command substitution (e.g. extraction in
+# download_binary) is swallowed and wrongly reported as success. Opt in where
+# available (bash >= 4.4); a no-op on macOS's bash 3.2, which only unpacks tarballs.
+shopt -s inherit_errexit 2>/dev/null || true
 
 readonly REPO="fregateops/vigie"
 
@@ -87,6 +92,31 @@ verify_checksum() {
   }
 }
 
+# extract_binary archive bin dest_dir -> extracts just the binary into dest_dir.
+# Windows releases ship a .zip, which the runner's GNU tar (git bash) cannot
+# read, so use a real zip tool there; tarballs still go through tar.
+extract_binary() {
+  local archive="${1}" bin="${2}" dest="${3}"
+  case "${archive}" in
+    *.zip)
+      if command -v unzip >/dev/null 2>&1; then
+        unzip -q -o "${archive}" "${bin}" -d "${dest}"
+      elif command -v 7z >/dev/null 2>&1; then
+        # 7z is a native exe; feed it Windows-form paths.
+        local a="${archive}" d="${dest}"
+        command -v cygpath >/dev/null 2>&1 && { a="$(cygpath -w "${archive}")"; d="$(cygpath -w "${dest}")"; }
+        7z e -y "-o${d}" "${a}" "${bin}" >/dev/null
+      else
+        echo "Cannot unpack ${archive}: need 'unzip' or '7z' on PATH" >&2
+        return 1
+      fi
+      ;;
+    *)
+      tar -xf "${archive}" -C "${dest}" "${bin}"
+      ;;
+  esac
+}
+
 # download_binary version os arch dest_dir -> installs binary into dest_dir, echoes its path
 download_binary() {
   local version="${1}" os="${2}" arch="${3}" dest_dir="${4}"
@@ -106,8 +136,7 @@ download_binary() {
   echo "Verifying checksum..." >&2
   verify_checksum "${tmp}/${name}" "${name}" "${tmp}/checksums.txt"
 
-  # bsdtar (Windows) and GNU tar (Linux/macOS) both extract their format here.
-  tar -xf "${tmp}/${name}" -C "${tmp}" "${bin}"
+  extract_binary "${tmp}/${name}" "${bin}" "${tmp}"
 
   mkdir -p "${dest_dir}"
   mv "${tmp}/${bin}" "${dest_dir}/${bin}"
@@ -163,7 +192,12 @@ main() {
   echo "Installing vigie ${version} (${os}/${arch})..."
   local install_dir="${RUNNER_TEMP}/vigie-bin"
   binary_path="$(download_binary "${version}" "${os}" "${arch}" "${install_dir}")"
-  echo "${install_dir}" >> "${GITHUB_PATH}"
+
+  # GITHUB_PATH is added to the native %PATH%; a mixed-separator path (Windows
+  # RUNNER_TEMP + our '/vigie-bin') doesn't translate into git bash's $PATH.
+  local path_entry="${install_dir}"
+  command -v cygpath >/dev/null 2>&1 && path_entry="$(cygpath -w "${install_dir}")"
+  echo "${path_entry}" >> "${GITHUB_PATH}"
 
   plugin="$(install_helm_plugin "${version}" "${os}" "${binary_path}")"
 
